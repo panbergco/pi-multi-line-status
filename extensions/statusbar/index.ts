@@ -766,8 +766,15 @@ function formatTokenSpeed(tokensPerSecond: number): string {
   return `${Math.round(tokensPerSecond / 1000000)}M`;
 }
 
+/**
+ * EVERY BACKGROUND GIT READ ASKS FOR NO OPTIONAL LOCKS. A plain `git status` refreshes the index and holds
+ * `.git/index.lock` while it writes it; a poll killed at that moment (a window closed, a machine restarted)
+ * leaves the lock behind, and every later commit in that repository is refused until somebody removes it.
+ */
+const READ_ONLY = "--no-optional-locks";
+
 async function runGit(pi: ExtensionAPI, cwd: string, args: string[], timeout = 2000): Promise<string | undefined> {
-  const result = await pi.exec("git", args, { cwd, timeout }).catch(() => undefined);
+  const result = await pi.exec("git", [READ_ONLY, ...args], { cwd, timeout }).catch(() => undefined);
   if (!result || result.code !== 0) return undefined;
   return result.stdout.trim();
 }
@@ -1036,7 +1043,7 @@ async function readGitAuxInfo(pi: ExtensionAPI, cwd: string): Promise<GitAuxInfo
 
 export async function readGitSnapshot(pi: ExtensionAPI, cwd: string): Promise<GitSnapshot | null> {
   const result = await pi
-    .exec("git", ["status", "--porcelain=2", "--branch"], { cwd, timeout: 3000 })
+    .exec("git", [READ_ONLY, "status", "--porcelain=2", "--branch"], { cwd, timeout: 3000 })
     .catch(() => undefined);
 
   if (!result || result.code !== 0) {
