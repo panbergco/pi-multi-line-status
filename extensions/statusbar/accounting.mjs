@@ -96,6 +96,36 @@ function addEntry(s, entry, excluded) {
   for (const field of totals) s.usage[field] += delta[field];
 }
 
+/**
+ * THE LINE THAT STOPPED THE LAST READ OF A FILE. While those bytes are still where they were, reading the
+ * file again from its start can only fail at the same place: one long session re-read 127 MiB three times
+ * on every refresh, for weeks, to report the same fault. Asked with one small read, and forgotten the
+ * moment the bytes differ (the file was repaired or replaced), so the next read is a real one.
+ */
+const stopped = new Map();
+
+function stillStopped(path) {
+  const at = stopped.get(path);
+  if (!at) return false;
+  let fd;
+  try { fd = openSync(path, "r"); } catch { stopped.delete(path); return false; }
+  try {
+    const info = fstatSync(fd);
+    const found = Buffer.alloc(at.bytes.length);
+    const same = `${info.dev}:${info.ino}` === at.identity && info.size >= at.start + at.bytes.length
+      && readSync(fd, found, 0, found.length, at.start) === found.length && found.equals(at.bytes);
+    if (!same) stopped.delete(path);
+    return same;
+  } finally { closeSync(fd); }
+}
+
+/** The fault a broken line is reported as, carrying how much was read to find it. */
+function unreadable(bytesRead) {
+  const error = new Error("Invalid JSON in session history");
+  error.bytesRead = bytesRead;
+  return error;
+}
+
 /** Incrementally read a newline-terminated JSONL prefix, including split UTF-8 characters. */
 function scan(path, s, boundary, work, excluded, limit = Infinity) {
   let fd;
@@ -135,7 +165,11 @@ function scan(path, s, boundary, work, excluded, limit = Infinity) {
         start = newline + 1;
         if (line.trim()) {
           let entry;
-          try { entry = JSON.parse(line); } catch { throw new Error("Invalid JSON in session history"); }
+          try { entry = JSON.parse(line); } catch {
+            const raw = Buffer.from(line);
+            stopped.set(path, { identity, start: s.lineOffset - raw.length - 1, bytes: raw.subarray(0, 4096) });
+            throw unreadable(work.bytesRead);
+          }
           if (!entry || typeof entry !== "object") throw new Error("Invalid session entry");
           addEntry(s, entry, excluded);
         }
@@ -167,6 +201,7 @@ export class AccountingReader {
     const previous = this.active;
     const previousParent = this.active.parent;
     if (file !== null) {
+      if (stillStopped(file)) throw unreadable(stopped.get(file).bytes.length);
       this.active = scan(file, this.active, request.runBoundary, work);
       if (this.active !== previous || this.active.parent !== previousParent) this.ancestors = null;
     } else {
