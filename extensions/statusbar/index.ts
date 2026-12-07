@@ -1267,24 +1267,6 @@ export default function gitFooterStatus(pi: ExtensionAPI) {
   let promptEstimateRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let footerUsageRecomputeTimer: ReturnType<typeof setTimeout> | null = null;
   let gitAutoRefreshTimer: ReturnType<typeof setInterval> | null = null;
-  // ctx.getContextUsage() walks the full session branch on every call; on long
-  // sessions (100k+ entries), calling it on every keystroke and spinner frame
-  // stalls the UI thread. Cache by the O(1) inputs it depends on and clear on
-  // lifecycle events that advance or rewrite the branch.
-  let cachedContextUsage: { key: string; value: ReturnType<ExtensionContext["getContextUsage"]> } | null = null;
-  const clearContextUsageCache = () => { cachedContextUsage = null; };
-  const getCachedContextUsage = (ctx: ExtensionContext): ReturnType<ExtensionContext["getContextUsage"]> => {
-    const getLeafId = ctx.sessionManager?.getLeafId;
-    if (typeof getLeafId !== "function") return ctx.getContextUsage();
-    const sessionId = ctx.sessionManager.getSessionId?.() ?? "";
-    const leafId = getLeafId.call(ctx.sessionManager) ?? "";
-    const model = ctx.model;
-    const key = `${sessionId}\0${leafId}\0${model?.provider ?? ""}\0${model?.id ?? ""}\0${model?.contextWindow ?? 0}`;
-    if (cachedContextUsage && cachedContextUsage.key === key) return cachedContextUsage.value;
-    const value = ctx.getContextUsage();
-    cachedContextUsage = { key, value };
-    return value;
-  };
   // Non-UI modes (json/print) have no footer consumer; skip all background work.
   let backgroundWorkEnabled = false;
   let accountingSnapshot: AccountingSnapshot | null = null;
@@ -1488,7 +1470,7 @@ export default function gitFooterStatus(pi: ExtensionAPI) {
     const speedStats = computeSessionSpeedStats(sessionSpeedSamples);
 
     const promptInjectionEstimate = getFooterPromptInjectionEstimate(ctx);
-    const contextUsage = getCachedContextUsage(ctx);
+    const contextUsage = ctx.getContextUsage();
     const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
     const rawContextPercent = typeof contextUsage?.percent === "number" ? contextUsage.percent : null;
     const contextDisplay = rawContextPercent === null
@@ -1833,7 +1815,6 @@ export default function gitFooterStatus(pi: ExtensionAPI) {
   };
 
   pi.on("session_start", async (_event, ctx) => {
-    clearContextUsageCache();
     mark("session_start");
     // The project layer is found from the session's own directory, not from wherever the process
     // happened to start, or a session opened elsewhere would silently use another project's bar.
@@ -2145,7 +2126,6 @@ export default function gitFooterStatus(pi: ExtensionAPI) {
   });
 
   pi.on("agent_end", async (_event, ctx) => {
-    clearContextUsageCache();
     mark("agent_end");
     if (!backgroundWorkEnabled) return;
     rememberFooterContext(ctx);
@@ -2221,7 +2201,6 @@ export default function gitFooterStatus(pi: ExtensionAPI) {
   });
 
   pi.on("message_end", (event, ctx) => {
-    clearContextUsageCache();
     mark("message_end");
     if (!backgroundWorkEnabled) return;
     rememberFooterContext(ctx);
@@ -2235,7 +2214,6 @@ export default function gitFooterStatus(pi: ExtensionAPI) {
   });
 
   pi.on("turn_end", async (event, ctx) => {
-    clearContextUsageCache();
     mark("turn_end");
     if (!backgroundWorkEnabled) return;
     rememberFooterContext(ctx);
@@ -2253,7 +2231,6 @@ export default function gitFooterStatus(pi: ExtensionAPI) {
   });
 
   const rebuildAccounting = (_event: unknown, ctx: ExtensionContext) => {
-    clearContextUsageCache();
     if (backgroundWorkEnabled) scheduleFooterUsageRecompute(ctx, 0, true);
   };
   pi.on("session_tree", rebuildAccounting);
@@ -2281,7 +2258,6 @@ export default function gitFooterStatus(pi: ExtensionAPI) {
   });
 
   pi.on("model_select", (_event, ctx) => {
-    clearContextUsageCache();
     mark("model_select");
     if (!backgroundWorkEnabled) return;
     rememberFooterContext(ctx);
