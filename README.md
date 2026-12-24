@@ -161,7 +161,7 @@ Settings persist globally in `~/.pi/agent/pmls-visibility.json` as a flat map of
 
 ## Refresh behavior and environment options
 
-Git status refreshes on session events and, by default, every **10 seconds**. Startup also runs `git fetch --prune` when a remote exists; it does not push changes.
+Git status refreshes on session events and, by default, every **60 seconds**. Startup also runs `git fetch --prune` when a remote exists; it does not push changes.
 
 **A separate worker thread handles session accounting.** It reads only the active session file and its recorded ancestors — never the surrounding transcript directory. For file-backed sessions, initial history reads, line counting and ancestor traversal happen in that worker. Subsequent accounting updates read newly appended bytes instead of rescanning the transcript. Ancestor readings are cached; `/pmls refresh` rebuilds them. The footer renders cached totals; live speed counters and elapsed-time calculations stay in pi. Updates are coalesced over roughly one second.
 
